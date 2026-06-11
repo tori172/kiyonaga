@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kiyonaga Simulator</title>
+<style>
+body{
+  font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+  max-width:900px;
+  margin:auto;
+  padding:20px;
+  background:#f5f5f5;
+}
+
+h1{
+  text-align:center;
+}
+
+/* =========================
+   カード全体レイアウト
+========================= */
+.card-row{
+  display:grid;
+  grid-template-columns:auto auto auto auto;
+  gap:8px 10px;
+  align-items:center;
+
+  background:#fff;
+  padding:10px;
+  border-radius:8px;
+  margin-bottom:10px;
+
+  justify-content:start;
+}
+
+/* =========================
+   1行目配置
+========================= */
+.card-row label:nth-of-type(1){
+  grid-column:1;
+  grid-row:1;
+}
+
+.card-row .number2-wrap{
+  grid-column:2;
+  grid-row:1;
+}
+
+.card-row label:nth-of-type(3){
+  grid-column:3;
+  grid-row:1;
+}
+
+.card-row .delete{
+  grid-column:4;
+  grid-row:2;
+  justify-self:end;
+  align-self:center;
+  width:28px;
+  height:28px;
+  padding:0;
+  font-size:12px;
+  border-radius:6px;
+}
+
+/* =========================
+   2行目（チェックボックス）
+========================= */
+.card-row label:nth-of-type(2){
+  grid-column:1 / 4;
+  grid-row:2;
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+
+/* =========================
+   入力UI
+========================= */
+input{
+  padding:6px;
+  font-size:14px;
+  box-sizing:border-box;
+  color:#000;
+}
+
+.number,
+.count{
+  width:3em;
+}
+
+/* コスト②（初期非表示） */
+.number2-wrap{
+  display:none;
+}
+
+/* =========================
+   ボタン
+========================= */
+button{
+  padding:10px 14px;
+  font-size:16px;
+  border:none;
+  border-radius:8px;
+  cursor:pointer;
+}
+
+.delete{
+  background:#ff6b6b;
+  color:white;
+}
+
+.add{
+  background:#4dabf7;
+  color:white;
+  width:100%;
+  margin-top:10px;
+}
+
+/* =========================
+   結果エリア
+========================= */
+.result{
+  margin-top:20px;
+  background:white;
+  padding:15px;
+  border-radius:10px;
+}
+
+.small{
+  color:#666;
+  font-size:14px;
+}
+
+/* =========================
+   ラベル表示
+========================= */
+label{
+  font-size:14px;
+}
+
+/* 通常ラベル（縦並び） */
+.card-row label{
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  font-size:12px;
+  color:#333;
+}
+
+/* チェックボックスだけ横並び＆黒 */
+.card-row label:has(.dual){
+  flex-direction:row;
+  align-items:center;
+  gap:4px;
+  font-size:14px;
+  color:#000;
+}
+</style>
+</head>
+<body>
+
+<h1>Kiyonaga Simulator</h1>
+
+<div id="rows"></div>
+
+<button class="add" onclick="addRow()">＋ カード追加</button>
+
+<div class="result">
+<div>総カード数: <span id="totalCards">0</span></div>
+<div style="margin-top:10px;">成功確率</div>
+<h2 id="probability">-</h2>
+<div class="small" id="detail"></div>
+</div>
+
+<script>
+const STORAGE_KEY="card_probability_settings_v2";
+
+function saveData(){
+  const rows=[...document.querySelectorAll(".card-row")];
+  const data=rows.map(r=>({
+    number1:r.querySelector(".number1").value,
+    number2:r.querySelector(".number2").value,
+    dual:r.querySelector(".dual").checked,
+    count:r.querySelector(".count").value
+  }));
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+}
+
+function updateUrl(){
+  const rows=[...document.querySelectorAll(".card-row")];
+  const data=[];
+
+  rows.forEach(r=>{
+    const n1=r.querySelector(".number1").value;
+    const dual=r.querySelector(".dual").checked;
+    const n2=r.querySelector(".number2").value;
+    const count=r.querySelector(".count").value;
+
+    if(n1==="" || count==="") return;
+
+    const card =
+      dual && n2!==""
+        ? `${n1}-${n2}:${count}`
+        : `${n1}:${count}`;
+
+    data.push(card);
+  });
+
+  const url=data.length
+    ? `${window.location.pathname}?cards=${encodeURIComponent(data.join(","))}`
+    : window.location.pathname;
+
+  history.replaceState(null,"",url);
+}
+
+function refresh(){
+  saveData();
+  calculate();
+  updateUrl();
+}
+
+function addRow(number1="",count="",dual=false,number2=""){
+  const row=document.createElement("div");
+  row.className="card-row";
+
+  row.innerHTML=`
+  <label>
+    コスト①
+    <input class="number1 number" type="number" value="${number1}">
+  </label>
+
+  <label>
+    <input class="dual" type="checkbox" ${dual?"checked":""}>
+    ツインパクト
+  </label>
+
+  <span class="number2-wrap">
+    <label>
+      コスト②
+      <input class="number2 number" type="number" value="${number2}">
+    </label>
+  </span>
+
+  <label>
+    枚数
+    <input class="count" type="number" min="0" value="${count}">
+  </label>
+
+  <button class="delete">X</button>
+`;
+
+  const dualBox=row.querySelector(".dual");
+  const wrap=row.querySelector(".number2-wrap");
+
+  function updateDual(){
+    wrap.style.display=dualBox.checked ? "inline-block" : "none";
+  }
+
+  dualBox.addEventListener("change",()=>{
+    updateDual();
+    refresh();
+  });
+
+  updateDual();
+
+  row.querySelector(".delete").onclick=()=>{
+    row.remove();
+    refresh();
+  };
+
+  row.querySelectorAll("input").forEach(i=>{
+    i.addEventListener("input",refresh);
+  });
+
+  document.getElementById("rows").appendChild(row);
+}
+
+function combination(n,r){
+  if(r>n) return 0;
+  let result=1;
+  for(let i=1;i<=r;i++){
+    result=result*(n-i+1)/i;
+  }
+  return result;
+}
+
+function canAssignDistinct(cards){
+  const a=cards[0];
+  const b=cards[1];
+  const c=cards[2];
+
+  for(const x of a){
+    for(const y of b){
+      if(y===x) continue;
+
+      for(const z of c){
+        if(z===x || z===y) continue;
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function calculate(){
+  const rows=[...document.querySelectorAll(".card-row")];
+
+  const deck=[];
+  let totalCards=0;
+
+  rows.forEach(r=>{
+    const n1=parseInt(r.querySelector(".number1").value);
+    const dual=r.querySelector(".dual").checked;
+    const n2=parseInt(r.querySelector(".number2").value);
+    const count=parseInt(r.querySelector(".count").value);
+
+    if(isNaN(count) || count<=0 || isNaN(n1)) return;
+
+    const options=[n1];
+
+    if(dual && !isNaN(n2)){
+      options.push(n2);
+    }
+
+    for(let i=0;i<count;i++){
+      deck.push(options);
+    }
+
+    totalCards+=count;
+  });
+
+  document.getElementById("totalCards").textContent=totalCards;
+
+  if(totalCards<3){
+    document.getElementById("probability").textContent="計算不可";
+    document.getElementById("detail").textContent="";
+    return;
+  }
+
+  const totalWays=combination(totalCards,3);
+
+  let successWays=0;
+
+  for(let i=0;i<deck.length;i++){
+    for(let j=i+1;j<deck.length;j++){
+      for(let k=j+1;k<deck.length;k++){
+
+        if(canAssignDistinct([deck[i],deck[j],deck[k]])){
+          successWays++;
+        }
+
+      }
+    }
+  }
+
+  const p=successWays/totalWays;
+
+  document.getElementById("probability").textContent=(p*100).toFixed(4)+"%";
+  document.getElementById("detail").textContent=
+    `成功パターン ${successWays} / 全パターン ${Math.round(totalWays)}`;
+}
+
+function loadData(){
+
+const params=new URLSearchParams(window.location.search);
+const cards=params.get("cards");
+
+if(cards){
+
+  cards.split(",").forEach(item=>{
+
+    const [numbers,count]=item.split(":");
+
+    if(!numbers || !count) return;
+
+    if(numbers.includes("-")){
+
+      const [n1,n2]=numbers.split("-");
+
+      addRow(
+        n1,
+        count,
+        true,
+        n2
+      );
+
+    }else{
+
+      addRow(
+        numbers,
+        count,
+        false,
+        ""
+      );
+
+    }
+
+  });
+
+  calculate();
+  saveData();
+  updateUrl();
+  return;
+}
+
+const saved=localStorage.getItem(STORAGE_KEY);
+
+if(saved){
+
+  JSON.parse(saved).forEach(item=>
+    addRow(
+      item.number1,
+      item.count,
+      item.dual,
+      item.number2
+    )
+  );
+
+}else{
+
+  addRow(1,4,false,"");
+  addRow(2,3,true,3);
+  addRow(3,2,false,"");
+
+}
+
+calculate();
+updateUrl();
+}
+
+loadData();
+</script>
+
+</body>
+</html>
